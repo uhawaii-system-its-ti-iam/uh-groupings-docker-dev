@@ -10,6 +10,8 @@
     * [DevTools Key Features](#devtools-key-features)
     * [Enable DevTools](#enable-devtools)
   * [Linux/macOS/Windows](#linuxmacoswindows)
+  * [Configure `.env`](#configure-env)
+  * [Common Make commands](#common-make-commands)
   * [Set up the vault](#set-up-the-vault)
   * [Set up the Groupings API and UI](#set-up-the-groupings-api-and-ui)
 * [TODOs](#todos)
@@ -100,20 +102,114 @@ order to ensure that hot reloading to the container works as expected.
     git clone https://github.com/uhawaii-system-its-ti-iam/uh-groupings-docker-dev.git
     cd uh-groupings-docker-dev
 
+## Configure `.env`
+
+Copy the sample environment file and fill in values for your local machine:
+
+    cp .env.sample .env
+
+Use paths that match the shell where you run `make`:
+
+- macOS: `/Users/yourname/...`
+- Windows WSL: `/mnt/c/Users/yourname/...`
+- Windows Git Bash: `/c/Users/yourname/...`
+
+The important values are:
+
+    USERPROFILE=/path/to/your/home
+    USERNAME=yourname
+    GROUPINGS_API_DIR=/path/to/uh-groupings-api
+    GROUPINGS_REACT_UI_DIR=/path/to/uh-groupings
+    GROUPINGS_ANGULAR_UI_DIR=/path/to/uh-groupings-ui
+    UI_TYPE=angular
+
+`USERPROFILE` and `USERNAME` are used by Docker Compose to mount Vault data and
+local override files. They are not secrets.
+
+## Common Make commands
+
+Run Make commands from the repository root:
+
+    make help             Show available commands
+    make vault            Start Vault without deleting data
+    make vault-status     Check Vault health
+    make up               Build/start Groupings API and UI
+    make react            Build/start Groupings with the React UI path
+    make angular          Build/start Groupings with the Angular UI path
+    make groupings-down   Stop Groupings only; leave Vault running
+    make down             Stop Groupings and Vault
+    make restart          Restart Groupings only
+    make logs             Tail Groupings logs
+    make vault-logs       Tail Vault logs
+    make reset-vault      Destructively wipe Vault data after a prompt
+
+`make down` stops Vault, so Vault usually needs to be unsealed the next time it
+is started. Use `make groupings-down` during normal development if you want to
+stop the application containers but leave Vault running and unsealed.
+
 ## Set up the vault
 
 The vault must be set up and the Grouper API password added to it before the
 Groupings containers are created.
 
-    cd vault
+From the repository root:
 
-Review the `vault/README.md` there. It covers KV secret setup at `kv/uhgroupings`, how Vault data **persists** under your home directory across container restarts, how to **reset** storage with `reset-vault.sh` / `reset-vault.ps1` when you need a full re-init, localhost binding, and how **readiness** (`/v1/sys/health`) and Vault states interact with the Groupings build scripts.
+    make vault
+
+If this is a new Vault instance, initialize and unseal it:
+
+    docker exec -it groupings-vault sh
+    vault operator init -key-shares=1 -key-threshold=1
+    vault operator unseal <UNSEAL_KEY>
+    vault login <ROOT_TOKEN>
+    vault secrets enable -path=kv -version=2 kv
+    vault kv put kv/uhgroupings grouperClient.webService.password='<password>'
+
+Create the application read policy and token:
+
+    cat > /tmp/groupings-api-read.hcl <<'EOF'
+    path "kv/data/uhgroupings" {
+      capabilities = ["read"]
+    }
+    EOF
+    vault policy write groupings-api-read /tmp/groupings-api-read.hcl
+    vault token create -policy=groupings-api-read -format=json
+    exit
+
+Copy the generated `client_token` into your local overrides file:
+
+    spring.cloud.vault.token=<client_token>
+
+If Vault was already initialized but was restarted, unseal it before deploying
+Groupings:
+
+    make vault
+    docker exec -it groupings-vault sh
+    vault operator unseal <UNSEAL_KEY>
+    exit
+    make vault-status
+
+Review `vault/README.md` for more detail. It covers KV secret setup at
+`kv/uhgroupings`, how Vault data **persists** under your home directory across
+container restarts, how to **reset** storage with `make reset-vault` when you
+need a full re-init, localhost binding, and how **readiness**
+(`/v1/sys/health`) and Vault states interact with `make up`.
 
 ## Set up the Groupings API and UI
 
-    cd groupings
+After Vault is running, unsealed, and configured:
 
-And review the README provided.
+    make up
+
+Open the UI at:
+
+    # Angular default
+    http://localhost:8080/uhgroupings/
+
+    # React default
+    http://localhost:8080/uhgroupings/
+
+Review `groupings/README.md` for Groupings-specific notes and common commands.
 
 # TODOs
 

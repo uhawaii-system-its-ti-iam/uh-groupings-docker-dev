@@ -5,17 +5,14 @@ FROM node:21-alpine
 
 #Username will be provided by docker-compose (matches host machine username)
 ARG USERNAME
+ENV APP_USER=${USERNAME}
 
 #Create a non-root user inside the container
 RUN addgroup -S ${USERNAME} \
-    && adduser -S ${USERNAME} -G ${USERNAME}
+    && adduser -S ${USERNAME} -G ${USERNAME} -s /bin/sh
 
 #Set working directory
 WORKDIR /app/groupings/ui
 
-#Switch to the non-root user
-USER ${USERNAME}
-
-# Install development dependencies when container starts
-# This allows hot-reloading because the source code is mounted as a volume
-CMD ["sh", "-c", "npm install && npm run ${NODE_PROFILES_ACTIVE}"]
+# Ensure mounted cache volumes are writable, then run npm as the app user.
+CMD ["sh", "-c", "mkdir -p node_modules .next /home/${APP_USER}/.npm && chown -R ${APP_USER}:${APP_USER} node_modules .next /home/${APP_USER}/.npm && su ${APP_USER} -c 'if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi && npm run ${NODE_PROFILES_ACTIVE}'"]
